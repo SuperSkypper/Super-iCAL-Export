@@ -1,3 +1,7 @@
+# Changelog - v0.0.7
+
+- Serialize calendar exports, reuse persisted event IDs and keep export progress accurate.
+
 # Changelog - v0.0.6
 
 ## Improvements

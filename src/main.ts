@@ -7,6 +7,8 @@ import {
 	SimpleIcalExportSettings,
 	UpdateIntervalUnit
 } from './settings';
+import { SingleFlight } from './singleFlight';
+import { persistUniqueEventUid } from './eventUid';
 
 interface CalendarEvent {
 	date: Date;
@@ -22,6 +24,9 @@ export default class SimpleIcalExportPlugin extends Plugin {
 	settings: SimpleIcalExportSettings;
 	private updateIntervalIds = new Map<string, number>();
 	private statusBarItemEl: HTMLElement | null = null;
+	private readonly updateFlight = new SingleFlight();
+	private statusHideTimeout: number | null = null;
+	private unloading = false;
 
 	async onload() {
 		await this.loadSettings();
@@ -47,7 +52,10 @@ export default class SimpleIcalExportPlugin extends Plugin {
 	}
 
 	onunload() {
+		this.unloading = true;
 		this.clearAutomaticUpdates();
+		if (this.statusHideTimeout !== null) window.clearTimeout(this.statusHideTimeout);
+		this.statusHideTimeout = null;
 		document.body.removeClass('simple-ical-export-hide-event-id-property');
 	}
 
@@ -98,7 +106,14 @@ export default class SimpleIcalExportPlugin extends Plugin {
 		}
 	}
 
-	async updateIcalNow(calendar = this.getActiveCalendarSettings()) {
+	updateIcalNow(calendar = this.getActiveCalendarSettings()): Promise<void> {
+		return this.updateFlight.run(() => this.performIcalUpdate(calendar));
+	}
+
+	private async performIcalUpdate(calendar: IcalCalendarSettings): Promise<void> {
+		if (this.unloading) return;
+		if (this.statusHideTimeout !== null) window.clearTimeout(this.statusHideTimeout);
+		this.statusHideTimeout = null;
 		this.setStatusBarText(`Updating ${calendar.name}...`);
 		new Notice(`Updating ${calendar.name}...`);
 
@@ -120,8 +135,10 @@ export default class SimpleIcalExportPlugin extends Plugin {
 			const events = await this.collectCalendarEvents(propertyName, (current, total) => {
 				this.setStatusBarText(`Updating ${calendar.name}: ${current}/${total}`);
 			});
+			if (this.unloading) return;
 			const calendarText = this.buildCalendar(events);
 			await this.ensureOutputFolder(calendar);
+			if (this.unloading) return;
 			await this.app.vault.adapter.write(outputPath, calendarText);
 
 			this.setStatusBarText(`${calendar.name} updated: ${events.length} event${events.length === 1 ? '' : 's'}`);
@@ -132,7 +149,12 @@ export default class SimpleIcalExportPlugin extends Plugin {
 			this.setStatusBarText(`${calendar.name} update failed`);
 			new Notice(`Failed to update ${calendar.name}: ${message}`);
 		} finally {
-			window.setTimeout(() => this.hideStatusBarItem(), 5000);
+			if (!this.unloading) {
+				this.statusHideTimeout = window.setTimeout(() => {
+					this.statusHideTimeout = null;
+					this.hideStatusBarItem();
+				}, 5000);
+			}
 		}
 	}
 
@@ -233,6 +255,7 @@ export default class SimpleIcalExportPlugin extends Plugin {
 		onProgress?.(processedCount, filesWithDate.length);
 
 		for (const {file, parsedDate} of filesWithDate) {
+			if (this.unloading) break;
 			let uid: string;
 
 			try {
@@ -425,29 +448,17 @@ export default class SimpleIcalExportPlugin extends Plugin {
 			}
 		}
 
-		const uid = this.createUniqueRandomId(usedEventIds);
-
-		await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-			frontmatter[ICAL_EVENT_ID_PROPERTY] = uid;
-		});
-
-		return uid;
+		return persistUniqueEventUid(
+			(change) => this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => change(frontmatter)),
+			ICAL_EVENT_ID_PROPERTY,
+				usedEventIds,
+				() => this.createRandomId(),
+			);
 	}
 
 	private getFrontmatterValue(file: TFile, propertyName: string): unknown {
 		const frontmatter: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		return frontmatter?.[propertyName];
-	}
-
-	private createUniqueRandomId(usedEventIds: Set<string>): string {
-		let eventId = this.createRandomId();
-
-		while (usedEventIds.has(eventId)) {
-			eventId = this.createRandomId();
-		}
-
-		usedEventIds.add(eventId);
-		return eventId;
 	}
 
 	private createRandomId(): string {
