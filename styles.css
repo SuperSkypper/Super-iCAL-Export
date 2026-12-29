@@ -1,8 +1,3 @@
-.simple-ical-export-plugin-heading {
-	font-size: var(--font-ui-large);
-	margin: 0 0 16px;
-}
-
 .simple-ical-export-tabs {
 	display: flex;
 	flex-wrap: wrap;
@@ -48,11 +43,6 @@
 .simple-ical-export-hide-event-id-property .metadata-property[data-property-key="iCAL-Event-ID"],
 .simple-ical-export-hide-event-id-property .metadata-property[data-property-key="ical-event-id"] {
 	display: none;
-}
-
-.simple-ical-export-section-heading {
-	font-size: var(--font-ui-medium);
-	margin: 24px 0 10px;
 }
 
 .simple-ical-export-developer-action {
